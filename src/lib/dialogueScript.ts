@@ -10,7 +10,8 @@ export interface DialogueLine {
 const SPEAKER_PREFIX = /^ {0,3}(?:[-+*][ \t]+)?(?:\*\*([^*:：]+)[:：]\*\*|\*\*([^*:：]+)\*\*[:：]|([^*:：]+)[:：])[ \t]*(.*)$/u;
 const SPEAKER_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’\-]*$/u;
 const MARKDOWN_DELIMITER = /^ {0,3}(?:#{1,6}\s|\x60{3,}|~{3,})/;
-const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 function splitSentences(text: string, segmenter: Intl.Segmenter | null): string[] {
   const parts = segmenter
@@ -74,9 +75,20 @@ export function parseDialogueScript(script: string, split: DialogueSplit, locale
 }
 
 export function estimateDialogueDuration(text: string): number {
-  const speech = text.replace(/<[^<>]+>|\[[^\[\]]+\]/gu, "");
-  const cjkCharacters = speech.match(CJK)?.length ?? 0;
-  const words = speech.replace(CJK, " ").match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0;
+  let cjkCharacters = 0;
+  let words = 0;
+  let inWord = false;
+  for (const [character, marker] of text.matchAll(/(<[^<>]+>|\[[^\[\]]+\])|./gsu)) {
+    if (marker) continue;
+    if (CJK_CHARACTER.test(character)) {
+      cjkCharacters += 1;
+      inWord = false;
+      continue;
+    }
+    const wordCharacter = WORD_CHARACTER.test(character);
+    if (wordCharacter && !inWord) words += 1;
+    inWord = wordCharacter;
+  }
   return Math.max(1, words / 2.5 + cjkCharacters / 5);
 }
 

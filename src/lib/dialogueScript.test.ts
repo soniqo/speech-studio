@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultDialogueSpeaker, parseDialogueScript } from "./dialogueScript";
+import { defaultDialogueSpeaker, estimateDialogueDuration, parseDialogueScript } from "./dialogueScript";
 import { emptyProject } from "../types/project";
 
 describe("parseDialogueScript", () => {
@@ -48,4 +48,11 @@ it("keeps the default speaker name distinct from imported and existing labels", 
     { speaker: null, text: "Hello to you" },
   ], (index) => "Speaker " + index);
   expect(next).toBe("Speaker 4");
+});
+
+it("estimates mixed-script text while ignoring emotion markers and preserving word boundaries", () => {
+  const plain = "One two three 四五。你好。";
+  const marked = "<soft>One two</soft> th<soft>re</soft>e [laugh]四五。你好。";
+  expect(estimateDialogueDuration(plain)).toBeCloseTo(2);
+  expect(estimateDialogueDuration(marked)).toBe(estimateDialogueDuration(plain));
 });
