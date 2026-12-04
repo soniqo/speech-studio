@@ -13,10 +13,15 @@ interface ModelProgressEvent {
 }
 
 export default function App() {
+  const locale = useProjectStore((s) => s.locale);
   const setModelStatus = useProjectStore((s) => s.setModelStatus);
   const setModelProgress = useProjectStore((s) => s.setModelProgress);
   const setAvailableTtsEngines = useProjectStore((s) => s.setAvailableTtsEngines);
   const setTtsEngine = useProjectStore((s) => s.setTtsEngine);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;

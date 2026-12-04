@@ -14,12 +14,24 @@ test:browser` uses that browser instead of downloading Chromium. The suite
 starts a separate headless browser with muted audio and a temporary profile.
 Playwright and its browser are development test tools.
 
+Run the same suite in WebKit to check the browser engine used by the macOS editor.
+
+```sh
+pnpm exec playwright install webkit
+PLAYWRIGHT_BROWSER=webkit pnpm test:browser
+```
+
 The browser suite mounts the real application components and IPC wrappers,
 with a fixture replacing the native host. It decodes a generated 20-second
 WAV, checks playback beyond five seconds, opens and saves legacy projects,
 tests failed model-load recovery, restores shared-mode startup and switches
 the navigation, comparison form and export controls between supported locales
 without changing the synthesis input.
+The dialogue tests import TXT, Markdown and pasted scripts, including a
+120-turn episode and a project with untimed legacy audio. They cover keyboard
+focus, file-read errors, compact windows in all three editor languages, voice
+assignment, and partial reflow selection. The end-to-end fixture uses WAVs of
+different lengths and checks autosave, export offsets, undo and reopening.
 
 For the native dispatcher and daemon boundary, prepare the normal Tauri build
 inputs described in `AGENTS.md`, then run:

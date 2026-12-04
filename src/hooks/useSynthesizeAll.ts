@@ -110,14 +110,14 @@ export function useSynthesizeAll() {
               createdAt: new Date().toISOString(),
               settings: { voiceId: job.voice.id },
             };
-            updateClip(job.clip.id, {
+            updateClip(job.clip.id, (clip) => ({
               renderedAudioPath: out.audioPath,
-              history: [take, ...job.clip.history],
+              history: [take, ...clip.history],
               // Generation is dynamic: the timeline slot follows the audio.
               ...(out.durationSec > 0
-                ? { endSec: job.clip.startSec + out.durationSec }
+                ? { endSec: clip.startSec + out.durationSec }
                 : {}),
-            });
+            }));
             lastElapsedSec = out.elapsedSec;
             console.log(
               `[synth] ${job.clip.id} rendered ${out.durationSec.toFixed(2)}s audio in ${out.elapsedSec.toFixed(2)}s`,

@@ -38,6 +38,19 @@ mockIPC((command, args: any) => {
   if (command === "activity_log_info") return { path: null };
   if (command === "list_projects") return [{ id: legacy.id, name: legacy.name, savedAt: "2026-01-01T00:00:00Z" }];
   if (command === "load_project") return JSON.stringify(legacy);
+  if (command === "synthesize_clip") {
+    const lengths = new Map([
+      ["Welcome to the show.", 3],
+      ["Thanks for having me.", 2],
+      ["Let's get started.", 1],
+    ]);
+    const length = lengths.get(args.args.text);
+    if (length) return { audioPath: "/dialogue-fixture-" + length + ".wav", durationSec: length, elapsedSec: 0.1 };
+  }
+  if (command === "plugin:dialog|save") return "/fixture-dialogue-export.wav";
+  if (command === "export_project") {
+    return { outPath: args.args.outPath, durationSec: args.args.durationSec, sampleRate: 16000, clipCount: args.args.clips.length };
+  }
   if (command === "save_project") {
     const saved = JSON.parse(args.args.projectJson) as Project;
     window.studioTest.saved.push(saved);

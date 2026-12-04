@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useProjectStore } from "../state/projectStore";
 import type { Project } from "../types/project";
-import { clipAudioPath, clipAudioVersion } from "../lib/clipAudio";
+import { clipAudioPath, clipAudioVersion, trackPlaybackId } from "../lib/clipAudio";
 import { mediaFileSrc } from "../lib/mediaSrc";
 import { audibleTrackIds } from "../lib/trackAudibility";
 
@@ -26,7 +26,7 @@ function clipsWithAudio(project: Project): PlaybackItem[] {
   for (const t of project.tracks) {
     if (t.kind === "audio") {
       if (t.sourcePath) out.push({
-        id: `track:${t.id}`, trackId: t.id, startSec: 0,
+        id: trackPlaybackId(t.id), trackId: t.id, startSec: 0,
         endSec: Infinity, audioPath: t.sourcePath, gainDb: t.gainDb, mediaTrack: true,
       });
       continue;
@@ -59,15 +59,28 @@ export function useAudioScheduler() {
       wanted.add(c.id);
       const expectedSrc = mediaFileSrc(c.audioPath, c.version);
       const existing = map.get(c.id);
+      const setAudioMetadata = (durationSec: number | null) => {
+        useProjectStore.getState().setPlaybackAudioMetadata(c.id, {
+          path: c.audioPath,
+          version: c.version,
+          durationSec,
+        });
+      };
       const syncDuration = (audio: HTMLAudioElement) => {
-        if (c.mediaTrack) {
+        if (audio.error) {
+          setAudioMetadata(null);
+        } else if (c.mediaTrack) {
           useProjectStore.getState().setTrackDuration(c.trackId, c.audioPath, audio.duration);
+        } else if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          setAudioMetadata(audio.duration);
         }
       };
+      const onError = () => setAudioMetadata(null);
       if (!existing) {
         const a = new Audio(expectedSrc);
         a.onloadedmetadata = () => syncDuration(a);
         a.ondurationchange = () => syncDuration(a);
+        a.onerror = onError;
         a.preload = "auto";
         a.volume = Math.max(0, Math.min(1, Math.pow(10, c.gainDb / 20)));
         a.load();
@@ -75,6 +88,7 @@ export function useAudioScheduler() {
       } else {
         existing.onloadedmetadata = () => syncDuration(existing);
         existing.ondurationchange = () => syncDuration(existing);
+        existing.onerror = onError;
         existing.volume = Math.max(0, Math.min(1, Math.pow(10, c.gainDb / 20)));
         if (existing.src !== expectedSrc) {
           existing.pause();
@@ -91,7 +105,9 @@ export function useAudioScheduler() {
         a.pause();
         a.onloadedmetadata = null;
         a.ondurationchange = null;
+      a.onerror = null;
         map.delete(id);
+      useProjectStore.getState().clearPlaybackAudioMetadata(id);
       }
     }
   }, [project]);
@@ -101,6 +117,7 @@ export function useAudioScheduler() {
       audio.pause();
       audio.onloadedmetadata = null;
       audio.ondurationchange = null;
+      audio.onerror = null;
     }
     audiosRef.current.clear();
   }, []);

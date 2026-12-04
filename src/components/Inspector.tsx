@@ -323,11 +323,11 @@ export function Inspector() {
         createdAt: new Date().toISOString(),
         settings: { voiceId: effectiveVoice.id },
       };
-      updateClip(current.id, {
+      updateClip(current.id, (latest) => ({
         renderedAudioPath: out.audioPath,
-        history: [take, ...current.history],
-        ...(out.durationSec > 0 ? { endSec: current.startSec + out.durationSec } : {}),
-      });
+        history: [take, ...latest.history],
+        ...(out.durationSec > 0 ? { endSec: latest.startSec + out.durationSec } : {}),
+      }));
       setRegenTiming(
         t.common.generatedTiming(out.durationSec.toFixed(1), out.elapsedSec.toFixed(1)),
       );
