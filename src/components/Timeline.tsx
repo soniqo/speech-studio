@@ -1,10 +1,13 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 import { useProjectStore, newClip } from "../state/projectStore";
 import type { SpeakerTrack, Track } from "../types/project";
 import { projectTimelineEnd } from "../types/project";
 import { Clip } from "./Clip";
 import { EmptyState } from "./EmptyState";
+import { ReflowDialogueDialog } from "./ReflowDialogueDialog";
+import { Button } from "./ui/button";
+import { canUndoDialogueReflow } from "../lib/dialogueReflow";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n/useI18n";
 import type { Messages } from "../i18n/messages";
@@ -50,6 +53,14 @@ export function Timeline() {
   const toggleTrackSolo = useProjectStore((s) => s.toggleTrackSolo);
   const seek = useProjectStore((s) => s.seek);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const reflowTrigger = useRef<HTMLButtonElement>(null);
+  const [reflowOpen, setReflowOpen] = useState(false);
+  const synthesisBusy = useProjectStore((s) => s.synthesisStatus === "running");
+  const canUndo = useProjectStore((s) => canUndoDialogueReflow(s.project, s.lastDialogueReflow));
+  const undoReflow = useProjectStore((s) => s.undoDialogueReflow);
+  const clipCount = project.tracks.reduce((count, track) =>
+    track.kind === "speaker" ? count + track.clips.length : count, 0,
+  );
 
   const visibleDuration = Math.max(projectTimelineEnd(project), 5);
   const lanePxWidth = visibleDuration * transport.zoomPxPerSec;
@@ -93,6 +104,35 @@ export function Timeline() {
         <span className="font-mono tabular-nums">{transport.zoomPxPerSec} px/s</span>
         <span className="ml-auto">{m.timeline.duration(formatTime(visibleDuration))}</span>
       </div>
+      {clipCount >= 2 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card/30 px-3 py-1">
+          <Button
+            ref={reflowTrigger}
+            size="sm"
+            variant="ghost"
+            className="h-auto min-h-7 min-w-0 max-w-full whitespace-normal text-center [overflow-wrap:anywhere]"
+            disabled={synthesisBusy}
+            onClick={() => setReflowOpen(true)}
+          >
+            {m.dialogue.reflowButton}
+          </Button>
+          {canUndo && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-auto min-h-7 min-w-0 max-w-full whitespace-normal text-center [overflow-wrap:anywhere]"
+              disabled={synthesisBusy}
+              onClick={() => {
+                undoReflow();
+                reflowTrigger.current?.focus();
+              }}
+            >
+              {m.dialogue.undoReflow}
+            </Button>
+          )}
+        </div>
+      )}
+      {reflowOpen && <ReflowDialogueDialog onClose={() => setReflowOpen(false)} returnFocus={reflowTrigger} />}
       <div className="relative min-h-0 flex-1 overflow-auto" ref={scrollRef}>
         <div className="relative min-h-full">
           <div className="sticky top-0 z-10 flex h-7 border-b border-border bg-card/80 backdrop-blur">

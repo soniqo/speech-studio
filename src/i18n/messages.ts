@@ -1,5 +1,6 @@
 import { zhTW } from "./zhTW";
 import { compareEn, compareRu } from "./compare";
+import { dialogueEn, dialogueRu } from "./dialogue";
 
 export const LOCALES = ["en", "ru", "zh-TW"] as const;
 export type AppLocale = (typeof LOCALES)[number];
@@ -58,6 +59,7 @@ function ruPlural(count: number, one: string, few: string, many: string): string
 
 const en = {
   compare: compareEn,
+  dialogue: dialogueEn,
   locale: {
     english: "English",
     russian: "Русский",
@@ -361,6 +363,7 @@ const en = {
 
 const ru: typeof en = {
   compare: compareRu,
+  dialogue: dialogueRu,
   locale: {
     english: "English",
     russian: "Русский",

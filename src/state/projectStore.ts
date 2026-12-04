@@ -6,6 +6,7 @@ import {
   SpeakerTrack,
   Track,
   Voice,
+  contentEndSec,
   emptyProject,
   projectTimelineEnd,
   withContentDuration,
@@ -19,6 +20,17 @@ import {
   storeLocale,
   type AppLocale,
 } from "../i18n/messages";
+import {
+  defaultDialogueSpeaker,
+  estimateDialogueDuration,
+  type DialogueLine,
+} from "../lib/dialogueScript";
+import {
+  applyDialogueTimings,
+  canUndoDialogueReflow,
+  type DialogueTimingChange,
+} from "../lib/dialogueReflow";
+import { hasPendingTrackDuration, type AudioMetadata, type PlaybackAudioMetadata } from "../lib/clipAudio";
 
 interface TransportState {
   playing: boolean;
@@ -106,8 +118,20 @@ interface ProjectStore {
   toggleTrackSolo: (trackId: string) => void;
 
   addClip: (clip: Clip) => void;
-  updateClip: (clipId: string, patch: Partial<Clip>) => void;
+  updateClip: (clipId: string, patch: Partial<Clip> | ((clip: Clip) => Partial<Clip>)) => void;
   removeClip: (clipId: string) => void;
+
+  importDialogue: (lines: readonly DialogueLine[], gapSec: number) => boolean;
+  playbackAudioMetadata: PlaybackAudioMetadata;
+  setPlaybackAudioMetadata: (itemId: string, metadata: AudioMetadata) => void;
+  clearPlaybackAudioMetadata: (itemId: string) => void;
+  lastDialogueReflow: readonly DialogueTimingChange[];
+  applyDialogueReflow: (
+    previewedProject: Project,
+    previewedAudio: PlaybackAudioMetadata,
+    changes: readonly DialogueTimingChange[],
+  ) => boolean;
+  undoDialogueReflow: () => void;
 
   addVoice: (voice: Voice) => void;
   removeVoice: (voiceId: string) => void;
@@ -162,7 +186,7 @@ function normalizeModelLanguage(
     : engine.languages[0];
 }
 
-export const useProjectStore = create<ProjectStore>((set) => ({
+export const useProjectStore = create<ProjectStore>((set, get) => ({
   locale: detectInitialLocale(),
   setLocale: (locale) =>
     set((s) => {
@@ -279,6 +303,8 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       project: migrateProject(project),
       selection: { kind: "none" },
       transport: { ...s.transport, playing: false, positionSec: 0 },
+      playbackAudioMetadata: {},
+      lastDialogueReflow: [],
     })),
   setTrackDuration: (trackId, sourcePath, sec) =>
     set((s) => {
@@ -296,6 +322,8 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return {
         project,
         selection: { kind: "none" } as Selection,
+        playbackAudioMetadata: {},
+        lastDialogueReflow: [],
         // A fresh empty project is "clean" — never prompts to save.
         savedSnapshot: JSON.stringify(project),
       };
@@ -371,7 +399,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       // A synthesized clip may be longer than the initial timeline. Do not
       // keep the old duration: playback and exports would truncate the tail.
       const updatedTracks = mapSpeakerClips(s.project, track.id, (clips) =>
-        clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+        clips.map((c) => (c.id === clipId ? { ...c, ...(typeof patch === "function" ? patch(c) : patch) } : c)),
       );
       return {
         project: withContentDuration({ ...s.project, tracks: updatedTracks }),
@@ -393,6 +421,73 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           s.selection.kind === "clip" && s.selection.id === clipId
             ? { kind: "none" }
             : s.selection,
+      };
+    }),
+
+  importDialogue: (lines, gapSec) => {
+    const { project, locale, playbackAudioMetadata } = get();
+    if (
+      lines.length === 0 || !Number.isFinite(gapSec) || gapSec < 0 ||
+      hasPendingTrackDuration(project, playbackAudioMetadata)
+    ) return false;
+    const endOfContent = contentEndSec(project);
+    let startSec = endOfContent > 0 ? endOfContent + gapSec : 0;
+    const tracks = new Map<string | null, SpeakerTrack>();
+    const defaultSpeaker = defaultDialogueSpeaker(project, lines, messages[locale].defaults.speakerTrack);
+    for (const { speaker, text } of lines) {
+      const endSec = startSec + estimateDialogueDuration(text);
+      if (!Number.isFinite(endSec) || endSec <= startSec) return false;
+      let track = tracks.get(speaker);
+      if (!track) {
+        track = { kind: "speaker", id: crypto.randomUUID(), name: speaker ?? defaultSpeaker, clips: [] };
+        tracks.set(speaker, track);
+      }
+      track.clips.push(newClip({ trackId: track.id, startSec, endSec, text }));
+      startSec = endSec + gapSec;
+    }
+    set({ project: withContentDuration({ ...project, tracks: [...project.tracks, ...tracks.values()] }) });
+    return true;
+  },
+
+  playbackAudioMetadata: {},
+  setPlaybackAudioMetadata: (itemId, metadata) =>
+    set((s) => {
+      const current = s.playbackAudioMetadata[itemId];
+      if (
+        current?.path === metadata.path &&
+        current.version === metadata.version &&
+        current.durationSec === metadata.durationSec
+      ) return s;
+      return { playbackAudioMetadata: { ...s.playbackAudioMetadata, [itemId]: metadata } };
+    }),
+  clearPlaybackAudioMetadata: (itemId) =>
+    set((s) => {
+      if (!s.playbackAudioMetadata[itemId]) return s;
+      const playbackAudioMetadata = { ...s.playbackAudioMetadata };
+      delete playbackAudioMetadata[itemId];
+      return { playbackAudioMetadata };
+    }),
+  lastDialogueReflow: [],
+  applyDialogueReflow: (previewedProject, previewedAudio, changes) => {
+    const state = get();
+    if (
+      changes.length === 0 || state.synthesisStatus === "running" ||
+      state.project !== previewedProject || state.playbackAudioMetadata !== previewedAudio
+    ) return false;
+    set({
+      project: applyDialogueTimings(state.project, changes, "after"),
+      lastDialogueReflow: changes,
+      transport: { ...state.transport, playing: false },
+    });
+    return true;
+  },
+  undoDialogueReflow: () =>
+    set((s) => {
+      if (s.synthesisStatus === "running" || !canUndoDialogueReflow(s.project, s.lastDialogueReflow)) return s;
+      return {
+        project: applyDialogueTimings(s.project, s.lastDialogueReflow, "before"),
+        lastDialogueReflow: [],
+        transport: { ...s.transport, playing: false },
       };
     }),
 

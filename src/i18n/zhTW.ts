@@ -1,8 +1,10 @@
 import type { Messages } from "./messages";
 import { compareZhTW } from "./compare";
+import { dialogueZhTW } from "./dialogue";
 
 export const zhTW: Messages = {
   compare: compareZhTW,
+  dialogue: dialogueZhTW,
   locale: { english: "English", russian: "Русский", traditionalChinese: "繁體中文", selectorTitle: "介面語言" },
   defaults: {
     untitledProject: "未命名", speakerTrack: (index) => `講者 ${index}`, exportFileBase: "soniqo-export",

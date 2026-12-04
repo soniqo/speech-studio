@@ -1,16 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type {} from "./fixture";
-
-function wav(seconds: number): Buffer {
-  const frames = seconds * 16000;
-  const out = Buffer.alloc(44 + frames * 2);
-  out.write("RIFF", 0); out.writeUInt32LE(out.length - 8, 4); out.write("WAVEfmt ", 8);
-  out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
-  out.writeUInt32LE(16000, 24); out.writeUInt32LE(32000, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34);
-  out.write("data", 36); out.writeUInt32LE(frames * 2, 40);
-  for (let frame = 0; frame < frames; frame++) out.writeInt16LE(Math.round(1000 * Math.sin(2 * Math.PI * 220 * frame / 16000)), 44 + frame * 2);
-  return out;
-}
+import { wav } from "./media";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/fixture-tone.wav*", route => route.fulfill({ contentType: "audio/wav", body: wav(20) }));
@@ -24,7 +14,8 @@ test("decoded audio extends a fresh canvas and plays through its real end", asyn
     store.addTrack({ kind: "audio", id: "audio", name: "Audio", sourcePath: "/fixture-tone.wav", gainDb: 0 });
   });
   await expect.poll(() => page.evaluate(() => window.studioTest.store.getState().project.durationSec)).toBe(20);
-  await page.evaluate(() => { const store = window.studioTest.store.getState(); store.seek(4.9); store.setPlaying(true); });
+  await page.evaluate(() => window.studioTest.store.getState().seek(4.9));
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.studioTest.store.getState().transport.positionSec)).toBeGreaterThan(5.2);
   expect(await page.evaluate(() => window.studioTest.store.getState().transport.playing)).toBe(true);
   await page.evaluate(() => window.studioTest.store.getState().seek(19.9));
@@ -47,6 +38,98 @@ test("opening, editing, saving and reopening an older project retains its canvas
   await page.getByRole("button", { name: "Projects", exact: true }).click();
   await page.getByRole("button", { name: "Edited legacy open now", exact: true }).click();
   expect(await page.evaluate(() => window.studioTest.store.getState().project.durationSec)).toBe(60);
+});
+
+test("imported dialogue survives synthesis, reflow, export and undo", async ({ page }) => {
+  for (const length of [1, 2, 3]) {
+    await page.route("**/dialogue-fixture-" + length + ".wav*", (route) =>
+      route.fulfill({ contentType: "audio/wav", body: wav(length) }),
+    );
+  }
+  await page.goto("/tests/browser/");
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByText("Legacy custom canvas", { exact: true }).click();
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Import script…", exact: true }).click();
+  const importer = page.getByRole("dialog", { name: "Import script" });
+  await expect(importer.getByRole("button", { name: "Import", exact: true })).toBeDisabled();
+  await importer.locator('input[type="file"]').setInputFiles({
+    name: "episode.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Episode\n**Austin:** Welcome to the show.\nMia: Thanks for having me.\nAustin: Let's get started."),
+  });
+  await expect(importer.getByText("Austin, Mia", { exact: true })).toBeVisible();
+  await expect(importer.getByText("Clips are appended after existing content.")).toBeVisible();
+  await importer.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(importer).toBeHidden();
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeFocused();
+
+  const starts = () => page.evaluate(() => {
+    const tracks = window.studioTest.store.getState().project.tracks;
+    return tracks.flatMap((track) => track.kind === "speaker" && track.id !== "speaker" ? track.clips : [])
+      .sort((a, b) => a.startSec - b.startSec)
+      .map((clip) => Number(clip.startSec.toFixed(2)));
+  });
+  const imported = [10.3, 12.2, 14.1];
+  expect(await starts()).toEqual(imported);
+  await page.evaluate(() => {
+    const store = window.studioTest.store.getState();
+    store.addVoice({
+      id: "fixture-voice", name: "Fixture voice", sourceKind: "library",
+      referenceAudioPath: "/example-reference.wav", referenceText: "Reference line.", createdAt: "2026-01-01",
+    });
+  });
+  for (const speaker of ["Austin", "Mia"]) {
+    await page.getByRole("button", { name: speaker + " Speaker", exact: true }).click();
+    await page.getByRole("combobox").filter({ hasText: "— None —" }).click();
+    await page.getByRole("option", { name: "Fixture voice", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Synthesize (3)", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Object.values(window.studioTest.store.getState().playbackAudioMetadata)
+    .map((item) => item?.durationSec).sort())).toEqual([1, 2, 3]);
+
+  await page.getByRole("button", { name: "Reflow dialogue…", exact: true }).click();
+  const reflow = page.getByRole("dialog", { name: "Reflow dialogue" });
+  await expect(reflow.getByRole("checkbox", { name: /Words/ })).toBeDisabled();
+  await reflow.getByRole("checkbox", { name: "Select all eligible clips" }).check();
+  await expect(reflow.getByRole("row").filter({ hasText: "Thanks for having me." })).toContainText("0:13.60");
+  await reflow.getByRole("button", { name: "Apply reflow", exact: true }).click();
+  await expect(reflow).toBeHidden();
+  const reflowed = [10.3, 13.6, 15.9];
+  expect(await starts()).toEqual(reflowed);
+  await expect.poll(() => page.evaluate(() => {
+    const store = window.studioTest.store.getState();
+    return store.savedSnapshot === JSON.stringify(store.project);
+  })).toBe(true);
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const call = window.studioTest.calls.find((item) => item.command === "export_project");
+    const payload = call?.args as { args: { clips: Array<{ startSec: number }> } } | undefined;
+    return payload?.args.clips.map(({ startSec }) => Number(startSec.toFixed(2))).sort((a, b) => a - b);
+  })).toEqual(reflowed);
+
+  await page.getByRole("button", { name: "Undo reflow", exact: true }).click();
+  expect(await starts()).toEqual(imported);
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Legacy custom canvas open now", exact: true }).click();
+  expect(await starts()).toEqual(imported);
+  expect(await page.evaluate(() => window.studioTest.store.getState().project.durationSec)).toBe(60);
+});
+
+test("script paste previews split choices and Escape keeps the project as it was", async ({ page }) => {
+  await page.goto("/tests/browser/");
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Import script…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import script" });
+  await dialog.getByRole("textbox", { name: "Script", exact: true }).fill("Mia: One sentence. Another.");
+  await expect(dialog.getByText("2", { exact: true })).toBeVisible();
+  await dialog.getByRole("combobox", { name: "Split by" }).selectOption("paragraph");
+  await expect(dialog.getByText("2", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeFocused();
+  expect(await page.evaluate(() => window.studioTest.store.getState().project.tracks)).toEqual([]);
 });
 
 test("failed comparison loads retain the editor's recovery controls", async ({ page }) => {

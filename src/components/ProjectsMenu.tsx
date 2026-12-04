@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, FilePlus2, FolderOpen, Loader2, Sparkles, Trash2 } from "lucide-react";
+import { Check, ChevronDown, FilePlus2, FileText, FolderOpen, Loader2, Sparkles, Trash2 } from "lucide-react";
 import { useProjectStore } from "../state/projectStore";
 import { useEngineSwitch } from "../hooks/useEngineSwitch";
 import { buildDemoProject, buildHindiDemoProject } from "../state/demoProject";
@@ -13,6 +13,7 @@ import {
 } from "../ipc/commands";
 import type { Project } from "../types/project";
 import { Button } from "./ui/button";
+import { ImportScriptDialog } from "./ImportScriptDialog";
 import {
   dateLocale,
   isDefaultProjectName,
@@ -39,12 +40,15 @@ export function ProjectsMenu() {
   const engines = useProjectStore((s) => s.model.engines);
 
   const [open, setOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [items, setItems] = useState<ProjectMeta[]>([]);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const keyboardOpen = useRef(false);
   // Panel position, computed from the trigger on open. The panel renders in a
   // portal on document.body: the TopBar's backdrop-blur creates a stacking
   // context, so an in-place absolute dropdown gets painted over by the
@@ -93,9 +97,34 @@ export function ProjectsMenu() {
       if (rootRef.current?.contains(t) || panelRef.current?.contains(t)) return;
       setOpen(false);
     }
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
     document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onEscape);
+    };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !panelPos || !keyboardOpen.current) return;
+    keyboardOpen.current = false;
+    panelRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [open, panelPos]);
+
+  function moveMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+    const index = buttons.findIndex((button) => button === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    buttons[(index + step + buttons.length) % buttons.length]?.focus();
+  }
 
   async function refreshList() {
     try {
@@ -220,9 +249,14 @@ export function ProjectsMenu() {
   return (
     <div className="relative" ref={rootRef}>
       <Button
+        ref={triggerRef}
         variant="ghost"
         size="sm"
-        onClick={() => setOpen((v) => !v)}
+        onClick={(event) => {
+          keyboardOpen.current = event.detail === 0;
+          setOpen((v) => !v);
+        }}
+        aria-expanded={open}
         disabled={busy}
         title={t.projects.title}
       >
@@ -244,6 +278,7 @@ export function ProjectsMenu() {
         createPortal(
           <div
             ref={panelRef}
+            onKeyDown={moveMenuFocus}
             style={{ position: "fixed", top: panelPos.top, right: panelPos.right }}
             className="z-50 w-72 rounded-md border border-border bg-popover p-1 shadow-lg"
           >
@@ -251,6 +286,14 @@ export function ProjectsMenu() {
             icon={<FilePlus2 className="h-3.5 w-3.5" />}
             label={t.projects.newProject}
             onClick={() => guarded(actionNew)}
+          />
+          <MenuRow
+            icon={<FileText className="h-3.5 w-3.5" />}
+            label={t.dialogue.importMenu}
+            onClick={() => {
+              setOpen(false);
+              setImportOpen(true);
+            }}
           />
           <MenuRow
             icon={<Sparkles className="h-3.5 w-3.5" />}
@@ -325,6 +368,7 @@ export function ProjectsMenu() {
           document.body,
         )}
 
+      {importOpen && <ImportScriptDialog onClose={() => setImportOpen(false)} returnFocus={triggerRef} />}
     </div>
   );
 }
